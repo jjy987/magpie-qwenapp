@@ -671,7 +671,8 @@ export function createQwenRuntime({
       const stream = body?.stream === true
       const requestRouting = { route: account.native ? "native" : "web", ...routing, ...(body.qwenapp || {}) }
       const nativeMode = requestRouting.native === true || requestRouting.route === "native" || requestRouting.route === "cowork"
-      const messages = nativeMode ? normalizeNativeMessages(body) : normalizeMessages(body)
+      const collected = nativeMode ? normalizeNativeMessages(body) : null
+      const messages = collected ? collected.messages : normalizeMessages(body)
       const incomingHeaders = new Headers(init.headers || (input instanceof Request ? input.headers : {}) || {})
       const externalId = externalConversationId(body, incomingHeaders)
       const conversation = account.conversations.resolve({ externalId, messages })
@@ -681,7 +682,7 @@ export function createQwenRuntime({
         const reqId = randomUUID().replaceAll("-", "")
         let upstream
         try {
-          const vendorBody = buildChatBody({ ...body, messages, qwenapp: requestRouting }, conversation, reqId)
+          const vendorBody = buildChatBody({ ...body, messages, qwenapp: requestRouting }, conversation, reqId, collected)
           const bodyStr = JSON.stringify(vendorBody)
           let trusted
           let headers

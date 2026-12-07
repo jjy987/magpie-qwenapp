@@ -70,7 +70,12 @@ export function normalizeMessages(body) {
   })
 }
 
-/** 原生 /v1/chat/completions 保留标准 tools/tool_choice/tool 消息，不转换为 Web 字段。 */
+/**
+ * 原生 /v1/chat/completions 保留标准 tools/tool_choice/tool 消息，不转换为 Web 字段。
+ *
+ * 返回完整的 { messages, attachments }：调用方必须把 attachments 一起交给 buildChatBody，
+ * 否则图片会在归一化这一步被丢掉（messages 里只剩纯文本）。
+ */
 export function normalizeNativeMessages(body) {
   assertMessageArray(body)
   if (body?.tools !== undefined && !Array.isArray(body.tools)) {
@@ -82,14 +87,15 @@ export function normalizeNativeMessages(body) {
       code: CODES.unsupportedTools,
     })
   }
-  return collectNativeMessages(body).messages
+  return collectNativeMessages(body)
 }
 
 /**
- * 与 normalizeNativeMessages 相同，但同时收集消息里的图片作为附件。
+ * 与 normalizeNativeMessages 相同，但同时收集消息里的图片。
  *
- * 官方 cowork 通道把图片放在 `ext.attachment`，不进 messages；
- * 这里保持 messages 结构与纯文本完全一致，只在旁路返回图片附件。
+ * 实测（2026-12-07，真实上游）：cowork /v1/chat/completions 只认 messages 内的
+ * `image_url` content part（`image_url` 为字符串或 {url} 对象），不认 ext.attachment。
+ * 因此这里把图片保留在 messages 的 content parts 里，attachments 仅作为旁路元数据返回。
  */
 export function collectNativeMessages(body) {
   const attachments = []
@@ -108,10 +114,12 @@ export function collectNativeMessages(body) {
       content = null
     } else {
       const split = splitContent(message.content)
-      content = split.text
       for (const image of split.images) {
         attachments.push(imageAttachment(image.url, attachments.length))
       }
+      // 有图片时保留 content parts（上游只认 messages 内的 image_url）；
+      // 纯文本时压成字符串，保持既有语义。
+      content = split.images.length ? split.parts : split.text
     }
     return {
       role: message.role,
@@ -125,31 +133,34 @@ export function collectNativeMessages(body) {
 }
 
 /**
- * 把调用方的 content parts 拆成「文本 + 图片」。
+ * 把调用方的 content parts 拆成「文本 + 图片 + 规范化 parts」。
  *
- * 官方 cowork 通道接受图片作为独立附件（`ext.attachment`），不是 messages 内的
- * content part。格式依据 engine/bundle.cjs 的实测：
- *   - 图片统一用 data URL（`data:image/png;base64,...`）或公开 http(s) URL
- *   - 附件项的 kind 由 mime 推出：`image/*` -> "image"，其余 -> "file"
+ * 实测（2026-12-07，真实上游）：cowork /v1/chat/completions 接受 messages 内的
+ * `image_url` content part，`image_url` 字段为字符串或 {url} 对象；`input_image`
+ * 与驼峰 `imageUrl` 都会被上游拒绝。因此这里统一规范化成
+ * `{type:"image_url", image_url:"<url>"}` 保留在 parts 里。
  *
  * 纯字符串与纯文本 parts 的行为与 textContent 完全一致，不改变既有语义。
  */
 export function splitContent(content) {
-  if (typeof content === "string") return { text: content, images: [] }
-  if (content === null || content === undefined) return { text: "", images: [] }
+  if (typeof content === "string") return { text: content, images: [], parts: [{ type: "text", text: content }] }
+  if (content === null || content === undefined) return { text: "", images: [], parts: [] }
   if (!Array.isArray(content)) {
     throw new QwenError("消息 content 必须是字符串或 content parts", { status: 400, code: CODES.invalidRequest })
   }
   let text = ""
   const images = []
+  const parts = []
   for (const part of content) {
     if (typeof part === "string") {
       text += part
+      parts.push({ type: "text", text: part })
       continue
     }
     if (part?.type === "text" || part?.type === "input_text") {
       if (typeof part.text === "string") {
         text += part.text
+        parts.push({ type: "text", text: part.text })
         continue
       }
     }
@@ -158,19 +169,21 @@ export function splitContent(content) {
       const url = typeof raw === "string" ? raw : raw?.url
       if (typeof url === "string" && url) {
         images.push({ url, detail: typeof raw === "object" ? raw?.detail : undefined })
+        parts.push({ type: "image_url", image_url: url })
         continue
       }
     }
     if (part?.type === "input_image" && typeof part.image_url === "string" && part.image_url) {
       images.push({ url: part.image_url, detail: part.detail })
+      parts.push({ type: "image_url", image_url: part.image_url })
       continue
     }
     throw new QwenError(
-      `当前千问 cowork 协议不支持该 content part 类型：${String(part?.type || "unknown")}；图片请用 image_url，文件请作为附件`,
+      `当前千问 cowork 协议不支持该 content part 类型：${String(part?.type || "unknown")}；图片请用 image_url`,
       { status: 400, code: CODES.invalidRequest },
     )
   }
-  return { text, images }
+  return { text, images, parts }
 }
 
 /** 图片 url -> 附件项。只接受 data URL 与 http(s)。 */
@@ -200,7 +213,7 @@ export function normalizeModelId(value) {
   return String(value || "Qwen").trim().replace(/^qwenapp\//, "") || "Qwen"
 }
 
-export function buildChatBody(input, conversation, reqId = randomUUID().replaceAll("-", "")) {
+export function buildChatBody(input, conversation, reqId = randomUUID().replaceAll("-", ""), collected = null) {
   const source = Array.isArray(input) ? {} : input
   const options = source.qwenapp && typeof source.qwenapp === "object" ? source.qwenapp : {}
   const native = options.native === true || options.route === "native" || options.route === "cowork"
@@ -209,9 +222,11 @@ export function buildChatBody(input, conversation, reqId = randomUUID().replaceA
   if (Array.isArray(input)) {
     messages = input
   } else if (native) {
-    const collected = collectNativeMessages(source)
-    messages = collected.messages
-    nativeAttachments = collected.attachments
+    // 调用方已归一化时直接复用其结果：source.messages 里的 content 已被压成纯文本，
+    // 重新 collect 会得到空附件，图片就丢了。
+    const result = collected || collectNativeMessages(source)
+    messages = result.messages
+    nativeAttachments = result.attachments
   } else {
     messages = normalizeMessages(source)
   }
@@ -221,7 +236,10 @@ export function buildChatBody(input, conversation, reqId = randomUUID().replaceA
   const from = String(options.from ?? source.from ?? "")
   const subScene = String(options.sub_scene ?? options.subScene ?? source.sub_scene ?? "")
   if (native) {
-    const rawQuery = [...messages].reverse().find((message) => message.role === "user")?.content || ""
+    const lastUser = [...messages].reverse().find((message) => message.role === "user")?.content
+    const rawQuery = typeof lastUser === "string"
+      ? lastUser
+      : Array.isArray(lastUser) ? lastUser.filter((part) => part?.type === "text").map((part) => part.text).join("") : ""
     const body = {
       model: normalizeModelId(source.model),
       messages,
@@ -244,7 +262,9 @@ export function buildChatBody(input, conversation, reqId = randomUUID().replaceA
         connector_call_list: "",
         tool_call_list: "",
         raw_query: rawQuery,
-        attachment: nativeAttachments,
+        // 实测上游只认 messages 内的 image_url content part，ext.attachment 会被忽略，
+        // 因此这里恒为空数组；图片保留在 messages 里。
+        attachment: [],
         query_index: Number(conversation.turn || 1),
         ...(options.ext && typeof options.ext === "object" ? options.ext : {}),
       },

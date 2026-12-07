@@ -1,6 +1,6 @@
 {
   "name": "magpie-qwenapp",
-  "version": "0.2.0-beta.3",
+  "version": "0.2.0-beta.4",
   "description": "Magpie provider for QianwenApp with SMS Beta login, local Windows cookie import, signed chat, live models and incremental SSE.",
   "type": "module",
   "main": "./index.mjs",

@@ -161,12 +161,12 @@ test("native 标准 tools/tool_choice/tool role 原样保留，Web 仍 400，且
 
 test("splitContent: 纯字符串与纯文本 parts 行为不变", async () => {
   const { splitContent } = await import("../src/protocol.mjs")
-  assert.deepEqual(splitContent("hello"), { text: "hello", images: [] })
+  assert.deepEqual(splitContent("hello"), { text: "hello", images: [], parts: [{ type: "text", text: "hello" }] })
   assert.deepEqual(
     splitContent([{ type: "text", text: "a" }, { type: "input_text", text: "b" }]),
-    { text: "ab", images: [] },
+    { text: "ab", images: [], parts: [{ type: "text", text: "a" }, { type: "text", text: "b" }] },
   )
-  assert.deepEqual(splitContent(null), { text: "", images: [] })
+  assert.deepEqual(splitContent(null), { text: "", images: [], parts: [] })
 })
 
 test("splitContent: 提取 image_url（对象与字符串两种形态）", async () => {
@@ -214,7 +214,7 @@ test("imageAttachment: 非图片 data URL 必须拒绝", async () => {
   assert.throws(() => imageAttachment("not-a-url"), (e) => e.code === "invalid_request")
 })
 
-test("collectNativeMessages: 图片进 attachments，messages 结构不变", async () => {
+test("collectNativeMessages: 图片保留在 messages 的 image_url part，attachments 仅作旁路元数据", async () => {
   const { collectNativeMessages } = await import("../src/protocol.mjs")
   const out = collectNativeMessages({
     messages: [
@@ -222,13 +222,16 @@ test("collectNativeMessages: 图片进 attachments，messages 结构不变", asy
     ],
   })
   assert.equal(out.messages.length, 1)
-  assert.equal(out.messages[0].content, "这是什么", "messages 内只留文本")
+  assert.deepEqual(out.messages[0].content, [
+    { type: "text", text: "这是什么" },
+    { type: "image_url", image_url: "data:image/png;base64,DDDD" },
+  ], "图片必须留在 messages 内，上游只认 image_url content part")
   assert.equal(out.attachments.length, 1)
   assert.equal(out.attachments[0].kind, "image")
   assert.equal(out.attachments[0].url, "data:image/png;base64,DDDD")
 })
 
-test("buildChatBody: 图片落到 ext.attachment，纯文本时为空数组", async () => {
+test("buildChatBody: 图片留在 messages，ext.attachment 恒为空（上游忽略 attachment）", async () => {
   const { buildChatBody } = await import("../src/protocol.mjs")
   const conv = { session_id: "s1", topic_id: "t1", turn: 1, parent_req_id: "0" }
   const withImage = buildChatBody(
@@ -239,13 +242,17 @@ test("buildChatBody: 图片落到 ext.attachment，纯文本时为空数组", as
     },
     conv,
   )
-  assert.equal(withImage.ext.attachment.length, 1)
-  assert.equal(withImage.ext.attachment[0].kind, "image")
-  assert.equal(withImage.messages[0].content, "看图")
+  assert.deepEqual(withImage.ext.attachment, [], "上游忽略 ext.attachment，必须为空")
+  assert.deepEqual(withImage.messages[0].content, [
+    { type: "text", text: "看图" },
+    { type: "image_url", image_url: "data:image/png;base64,EEEE" },
+  ])
+  assert.equal(withImage.ext.raw_query, "看图", "raw_query 只取文本部分")
 
   const textOnly = buildChatBody(
     { model: "Qwen", qwenapp: { native: true }, messages: [{ role: "user", content: "纯文本" }] },
     conv,
   )
   assert.deepEqual(textOnly.ext.attachment, [], "纯文本时 attachment 必须是空数组")
+  assert.equal(textOnly.messages[0].content, "纯文本")
 })

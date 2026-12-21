@@ -1,4 +1,4 @@
-import { CHAT_URL, NATIVE_CHAT_URL, MODEL_LIST_URL, MODEL_PANEL_URL, REGISTER_URL } from "./constants.mjs"
+import { CHAT_URL, CREDITS_URL, NATIVE_CHAT_URL, MODEL_LIST_URL, MODEL_PANEL_URL, REGISTER_URL } from "./constants.mjs"
 import { QwenError, CODES } from "./errors.mjs"
 
 export const ALLOWED_ENDPOINTS = Object.freeze({
@@ -7,6 +7,7 @@ export const ALLOWED_ENDPOINTS = Object.freeze({
   register: new URL(REGISTER_URL),
   panel: new URL(MODEL_PANEL_URL),
   models: new URL(MODEL_LIST_URL),
+  credits: new URL(CREDITS_URL),
   // 国际版认证与模型目录。缺了这两项，refresh_token 换 token 与目录拉取会被白名单拒绝。
 })
 

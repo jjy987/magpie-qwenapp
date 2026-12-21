@@ -6,6 +6,7 @@ import {
   REGISTER_URL,
   MODEL_PANEL_URL,
   MODEL_LIST_URL,
+  CREDITS_URL,
 } from "./constants.mjs"
 import { authCredentialOf, authIdentity, authKeyOf, parseCookie } from "./cookie.mjs"
 import { securityCacheFile, readCache, writeCache, withCacheLock } from "./cache.mjs"
@@ -225,6 +226,85 @@ async function classifyResponse(response, secrets = [], signal) {
   if (status === 504) return new QwenError(message, { status: 504, code: CODES.upstreamTimeout, retryable: true })
   if (status >= 500) return new QwenError(message, { status: 503, code: CODES.upstreamUnavailable, retryable: true })
   return new QwenError(message, { status: 502, code: CODES.upstreamError })
+}
+
+const CREDITS_WINDOWS = Object.freeze([
+  { key: "5H", name: "5 小时额度", span: 5 * 60 * 60 },
+  { key: "WEEKLY", name: "每周额度", span: 7 * 24 * 60 * 60 },
+])
+
+function finiteNumber(value) {
+  if (value === null || value === undefined || value === "") return undefined
+  const number = Number(value)
+  return Number.isFinite(number) ? number : undefined
+}
+
+function isoTime(value) {
+  const number = finiteNumber(value)
+  if (number === undefined || number <= 0) return undefined
+  const ms = number < 1e12 ? number * 1000 : number
+  const date = new Date(ms)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+}
+
+function creditsWindow(name, span, row) {
+  if (!row || typeof row !== "object") return null
+  const usedPercent = finiteNumber(row.usedPercent)
+  const balance = finiteNumber(row.freqBalance)
+  const total = finiteNumber(row.freqTotal)
+  const used = usedPercent !== undefined
+    ? Math.max(0, usedPercent)
+    : (balance !== undefined && total !== undefined && total > 0 ? Math.round((balance / total) * 10000) / 100 : undefined)
+  if (used === undefined) return null
+  const window = {
+    name,
+    used,
+    span,
+  }
+  if (balance !== undefined) window.amount = Math.max(0, balance)
+  if (total !== undefined && total > 0) window.limit = total
+  const label = []
+  if (balance !== undefined && total !== undefined) label.push(`已用 ${balance} / ${total}`)
+  else if (balance !== undefined) label.push(`已用 ${balance}`)
+  if (total !== undefined && total > 0) label.push(`剩余 ${Math.max(0, total - (balance ?? 0))}`)
+  if (label.length) window.display = `${label.join(" · ")} · ${used}%`
+  const reset = isoTime(row.refreshAt)
+  if (reset) window.resetsAt = reset
+  return window
+}
+
+function parseCredits(data) {
+  const rows = new Map()
+  if (Array.isArray(data?.scopes)) {
+    for (const row of data.scopes) {
+      if (row && typeof row === "object" && typeof row.scope === "string") rows.set(row.scope.toUpperCase(), row)
+    }
+  }
+  const windows = []
+  for (const item of CREDITS_WINDOWS) {
+    const window = creditsWindow(item.name, item.span, rows.get(item.key))
+    if (window) windows.push(window)
+  }
+  const details = Array.isArray(data?.creditsDetail) ? data.creditsDetail : []
+  for (const item of details.slice(0, 8)) {
+    if (!item || typeof item !== "object") continue
+    const balance = finiteNumber(item.balance)
+    if (balance === undefined) continue
+    const totalOfItem = finiteNumber(item.total)
+    const name = String(item.displayName || item.creditsLabelName || item.entitlementCode || "积分").slice(0, 60)
+    const text = totalOfItem !== undefined && totalOfItem > 0 ? `${balance} / ${totalOfItem} 积分` : `${balance} 积分`
+    const window = { name, used: 0, aside: true, display: text }
+    const expire = isoTime(item.expireAt)
+    if (expire) window.runsOutAt = expire
+    windows.push(window)
+  }
+  const total = finiteNumber(data?.totalBalance)
+  const balance = total !== undefined ? `${total} 积分` : undefined
+  if (!windows.length && balance === undefined) return { windows: [] }
+  return {
+    ...(balance !== undefined ? { balance } : {}),
+    windows,
+  }
 }
 
 export function createQwenRuntime({
@@ -817,11 +897,42 @@ export function createQwenRuntime({
 
   async function usage(auth) {
     if (!auth?.key) return { error: "未登录千问", windows: [] }
-    try { authKeyOf(auth) } catch (error) { return { error: sanitizeText(error.message), windows: [] } }
-    return {
-      error: "额度未知：千问没有提供可核实的账户额度读数",
-      windows: [],
+    let account
+    let cookie
+    try {
+      account = accountFor(auth)
+      cookie = authKeyOf(auth)
+    } catch (error) {
+      return { error: sanitizeText(error.message), windows: [] }
     }
+    const ticket = account.jar.tongyi_sso_ticket
+    if (!ticket) return { error: "千问登录态缺少 tongyi_sso_ticket", windows: [] }
+    let payload
+    try {
+      payload = await requestJson(account, CREDITS_URL, {
+        method: "GET",
+        headers: {
+          cookie: cookie,
+          origin: ORIGIN,
+          referer: `${ORIGIN}/`,
+        },
+      }, "credits")
+    } catch (error) {
+      const message = sanitizeText(error?.message || error, secretsOf(account))
+      return { error: `额度读取失败：${message}`, windows: [] }
+    }
+    if (!payload?.success || Number(payload?.httpCode) !== 200 || !payload.data || typeof payload.data !== "object") {
+      const code = String(payload?.errorCode || "")
+      const message = sanitizeText(payload?.errorMsg || "千问额度接口返回异常", secretsOf(account))
+      if (/not[_ ]?login|login/i.test(code) || /not logged in/i.test(message)) {
+        return { error: "千问登录态已失效，请重新导入或粘贴 Cookie", windows: [], signIn: "expired" }
+      }
+      return { error: `额度读取失败：${message}`, windows: [] }
+    }
+    const parsed = parseCredits(payload.data)
+    return parsed.windows.length || parsed.balance
+      ? parsed
+      : { error: "千问额度接口未返回可核实的账户额度读数", windows: [] }
   }
 
   return { forward, models, usage, accountFor, acquireToken, refreshSecurity }

@@ -101,7 +101,9 @@ function setup(t) {
 }
 
 async function start(method) {
-  const prompt = await method.ask({})
+  const country = await method.ask({})
+  assert.equal(country.key, "country")
+  const prompt = await method.ask({ country: "CN" })
   assert.equal(prompt.key, "mobile")
   return prompt
 }
@@ -129,13 +131,13 @@ test("SMS方法契约：type api + 动态ask，手机号/OTP本地校验不发�
   assert.equal(h.method.type, "api")
   assert.equal(typeof h.method.ask, "function")
   assert.equal(typeof h.method.authorize, "function")
-  assert.deepEqual(h.method.prompts.map((prompt) => prompt.key), ["mobile", "sms_code"])
-  assert.equal(h.method.prompts[1].type, "password")
-  assert.equal(h.method.prompts[0].validate(MOBILE), undefined)
-  assert.ok(h.method.prompts[0].validate("00000000000"))
-  assert.equal(h.method.prompts[1].validate("0"), undefined)
-  assert.equal(h.method.prompts[1].validate(OTP), undefined)
-  assert.ok(h.method.prompts[1].validate("123"))
+  assert.deepEqual(h.method.prompts.map((prompt) => prompt.key), ["country", "mobile", "sms_code"])
+  assert.equal(h.method.prompts[2].type, "password")
+  assert.equal(h.method.prompts[1].validate(MOBILE), undefined)
+  assert.ok(h.method.prompts[1].validate("00000000000"))
+  assert.equal(h.method.prompts[2].validate("0"), undefined)
+  assert.equal(h.method.prompts[2].validate(OTP), undefined)
+  assert.ok(h.method.prompts[2].validate("123"))
 
   const mobilePrompt = await start(h.method)
   assert.equal(mobilePrompt.type, "text")
@@ -149,6 +151,23 @@ test("SMS方法契约：type api + 动态ask，手机号/OTP本地校验不发�
   const invalidOtp = await h.method.ask({ mobile: MOBILE, sms_code: "123" })
   assert.equal(invalidOtp.key, "sms_code")
   assert.equal(h.calls.length, before)
+})
+
+test("SMS 支持选择国家/地区，+1 号码按 phoneCode=1/countryCode=US 发送本地号码", async (t) => {
+  const h = setup(t)
+  assert.equal((await h.method.ask({})).key, "country")
+  const mobilePrompt = await h.method.ask({ country: "US" })
+  assert.equal(mobilePrompt.key, "mobile")
+  assert.match(mobilePrompt.message, /\+1/)
+  const codePrompt = await h.method.ask({ mobile: "4155550123" })
+  assert.equal(codePrompt.key, "sms_code")
+  const sendCall = h.calls.find((call) => call.url.pathname === SEND_SMS_PATH)
+  assert.equal(sendCall.form.get("phoneCode"), "1")
+  assert.equal(sendCall.form.get("countryCode"), "US")
+  assert.equal(sendCall.form.get("loginId"), "4155550123")
+  assert.equal(sendCall.form.get("loginId2"), "")
+  assert.equal(await h.method.ask({ sms_code: OTP }), null)
+  assert.equal((await h.method.authorize({})).type, "success")
 })
 
 test("L-02 send含codeLength=6而login不包含codeLength", async (t) => {

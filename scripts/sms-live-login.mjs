@@ -384,18 +384,19 @@ export async function runLiveLogin(options = {}) {
   let stage = "init"
   let resultCode = 1
   try {
-    const [{ createSmsLoginMethod }, { normalizeMobile, ACCOUNT_INFO_URL, SMS_LOGIN_PATH }, { QwenAppAuthPlugin }, { readBounded }] = await Promise.all([
+    const [{ createSmsLoginMethod }, { parseMobile, ACCOUNT_INFO_URL, SMS_LOGIN_PATH }, { QwenAppAuthPlugin }, { readBounded }] = await Promise.all([
       import("../src/sms-login.mjs"),
       import("../src/sms-protocol.mjs"),
       import("../index.mjs"),
       import("../src/errors.mjs"),
     ])
     const rawMobile = options.mobile ?? process.env.QIANWEN_MOBILE ?? ""
-    const mobile = normalizeMobile(rawMobile)
-    if (!mobile) {
+    const parsedMobile = parseMobile(rawMobile, options.country ?? process.env.QIANWEN_COUNTRY ?? "")
+    if (!parsedMobile) {
       printTo(output, "ERROR stage=mobile status=400 code=invalid_mobile")
       return 1
     }
+    const mobile = parsedMobile.mobile
 
     receiver = await createOtpReceiver({ timeoutMs: options.timeoutMs || OTP_TIMEOUT_MS })
     printTo(output, `OTP_PORT=${receiver.port}`)
@@ -418,13 +419,13 @@ export async function runLiveLogin(options = {}) {
     }
     const method = createSmsLoginMethod({ fetchImpl: diagnosticFetch })
     const initial = await method.ask({})
-    if (initial?.key !== "mobile") {
+    if (initial?.key !== "country" && initial?.key !== "mobile") {
       printTo(output, "ERROR stage=mobile status=500 code=invalid_state")
       return 1
     }
 
     stage = "send"
-    inputs = { mobile }
+    inputs = { country: parsedMobile.countryCode, mobile }
     const sent = await method.ask(inputs)
     if (sent?.key !== "sms_code") {
       printTo(output, "ERROR stage=send status=400 code=send_rejected")

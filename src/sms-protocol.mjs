@@ -11,12 +11,112 @@ export const ACCOUNT_INFO_URL = "https://api.qianwen.com/api/account/v2/info"
 
 const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 
+/**
+ * 官方登录页 window.viewData.countryAreaConfig.countryList 的常用子集（checkKey 原样取自线上登录页）。
+ * 海外号码必须带 +区号 / 00区号；裸数字只按中国大陆 11 位解析，避免 11 位号码被误判成 +1。
+ */
+export const COUNTRIES = Object.freeze([
+  { countryCode: "CN", phoneCode: "86", areaName: "中国大陆", checkKey: "^(86){0,1}1\\d{10}$" },
+  { countryCode: "US", phoneCode: "1", areaName: "美国", checkKey: "^(00){0,1}(1){1}\\d{10,12}$" },
+  { countryCode: "CA", phoneCode: "1", areaName: "加拿大", checkKey: "^(00){0,1}(1){1}\\d{10}$" },
+  { countryCode: "HK", phoneCode: "852", areaName: "中国香港", checkKey: "^(00){0,1}(852){1}0{0,1}[1,4,5,6,7,8,9](?:\\d{7}|\\d{8}|\\d{12})$" },
+  { countryCode: "TW", phoneCode: "886", areaName: "中国台湾", checkKey: "^(00){0,1}(886){1}0{0,1}[6,7,9](?:\\d{7}|\\d{8}|\\d{10})$" },
+  { countryCode: "MO", phoneCode: "853", areaName: "中国澳门", checkKey: "^(00){0,1}(853){1}6\\d{7}$" },
+  { countryCode: "SG", phoneCode: "65", areaName: "新加坡", checkKey: "^(00){0,1}(65){1}[13689]\\d{6,7}$" },
+  { countryCode: "AU", phoneCode: "61", areaName: "澳大利亚", checkKey: "^(00){0,1}(61){1}(0){0,1}4\\d{8,9}$" },
+  { countryCode: "KR", phoneCode: "82", areaName: "韩国", checkKey: "^(00){0,1}(82){1}0{0,1}[7,1](?:\\d{8}|\\d{9})$" },
+  { countryCode: "JP", phoneCode: "81", areaName: "日本", checkKey: "^(00){0,1}(81){1}0{0,1}[7,8,9](?:\\d{8}|\\d{9})$" },
+  { countryCode: "GB", phoneCode: "44", areaName: "英国", checkKey: "^(00){0,1}(44){1}[347-9](\\d{8,9}|\\d{11,12})$" },
+  { countryCode: "MY", phoneCode: "60", areaName: "马来西亚", checkKey: "^(00){0,1}(60){1}(0){0,1}1\\d{8,9}$" },
+  { countryCode: "TH", phoneCode: "66", areaName: "泰国", checkKey: "^(00){0,1}(66){1}(0){0,1}[13456789]\\d{7,8}$" },
+  { countryCode: "VN", phoneCode: "84", areaName: "越南", checkKey: "^(00){0,1}(84){1}(0){0,1}[1-9]\\d{6,9}$" },
+  { countryCode: "IN", phoneCode: "91", areaName: "印度", checkKey: "^(00){0,1}(91){1}\\d{6,12}$" },
+  { countryCode: "ID", phoneCode: "62", areaName: "印度尼西亚", checkKey: "^(00){0,1}(62){1}[2-9]\\d{7,11}$" },
+  { countryCode: "PH", phoneCode: "63", areaName: "菲律宾", checkKey: "^(00){0,1}(63){1}(0){0,1}[24579](\\d{7,9}|\\d{12})$" },
+  { countryCode: "NZ", phoneCode: "64", areaName: "新西兰", checkKey: "^(00){0,1}(64){1}[278]\\d{7,9}$" },
+  { countryCode: "DE", phoneCode: "49", areaName: "德国", checkKey: "^(00){0,1}(49){1}1(\\d{5,6}|\\d{9,12})$" },
+  { countryCode: "FR", phoneCode: "33", areaName: "法国", checkKey: "^(00){0,1}(33){1}(\\d{6}|\\d{8,10})$" },
+  { countryCode: "NL", phoneCode: "31", areaName: "荷兰", checkKey: "^(00){0,1}(31){1}6\\d{8}$" },
+  { countryCode: "IT", phoneCode: "39", areaName: "意大利", checkKey: "^(00){0,1}(39){1}[37]\\d{8,11}$" },
+  { countryCode: "ES", phoneCode: "34", areaName: "西班牙", checkKey: "^(00){0,1}(34){1}\\d{6,12}$" },
+  { countryCode: "SE", phoneCode: "46", areaName: "瑞典", checkKey: "^(00){0,1}(46){1}[124-7](\\d{8}|\\d{10}|\\d{12})$" },
+  { countryCode: "CH", phoneCode: "41", areaName: "瑞士", checkKey: "^(00){0,1}(41){1}\\d{6,12}$" },
+  { countryCode: "MX", phoneCode: "52", areaName: "墨西哥", checkKey: "^(00){0,1}(52){1}\\d{6,12}$" },
+  { countryCode: "BR", phoneCode: "55", areaName: "巴西", checkKey: "^(00){0,1}(55){1}\\d{6,12}$" },
+  { countryCode: "AE", phoneCode: "971", areaName: "阿联酋", checkKey: "^(00){0,1}(971){1}\\d{6,12}$" },
+  { countryCode: "SA", phoneCode: "966", areaName: "沙特阿拉伯", checkKey: "^(00){0,1}(966){1}\\d{6,12}$" },
+  { countryCode: "TR", phoneCode: "90", areaName: "土耳其", checkKey: "^(00){0,1}(90){1}\\d{6,12}$" },
+])
+
+function countryMatches(country, local) {
+  if (!/^\d{6,13}$/.test(local)) return false
+  try { return new RegExp(country.checkKey).test(country.phoneCode + local) } catch { return false }
+}
+
+function mobileResult(country, local) {
+  return {
+    mobile: local,
+    phoneCode: country.phoneCode,
+    countryCode: country.countryCode,
+    areaName: country.areaName,
+    e164: `+${country.phoneCode}${local}`,
+  }
+}
+
+/**
+ * 解析手机号：带 +区号 / 00区号按国际号码解析（如 +1 4155550123）；
+ * 裸 11 位仍按中国大陆解析，兼容旧调用方；可选 countryCode 强制指定国家（+1 区分 US/CA）。
+ */
+export function parseMobile(value, countryCode = "") {
+  let text = String(value ?? "").trim().replace(/[\s()-]/g, "")
+  if (!text) return null
+  const forced = String(countryCode ?? "").trim().toUpperCase()
+  if (forced) {
+    const country = COUNTRIES.find((item) => item.countryCode === forced)
+    if (!country) return null
+    let digits = text.replace(/^\+/, "").replace(/^00/, "")
+    if (!/^\d+$/.test(digits)) return null
+    if (digits.startsWith(country.phoneCode)) {
+      const stripped = digits.slice(country.phoneCode.length)
+      if (countryMatches(country, stripped)) return mobileResult(country, stripped)
+    }
+    return countryMatches(country, digits) ? mobileResult(country, digits) : null
+  }
+  const international = text.startsWith("+") || text.startsWith("00")
+  if (international) {
+    const digits = text.replace(/^\+/, "").replace(/^00/, "")
+    if (!/^\d+$/.test(digits)) return null
+    const ordered = [...COUNTRIES].sort((a, b) => b.phoneCode.length - a.phoneCode.length)
+    for (const country of ordered) {
+      if (!digits.startsWith(country.phoneCode)) continue
+      const local = digits.slice(country.phoneCode.length)
+      if (countryMatches(country, local)) return mobileResult(country, local)
+    }
+    return null
+  }
+  if (!/^\d+$/.test(text)) return null
+  if (/^1[3-9]\d{9}$/.test(text)) return mobileResult(COUNTRIES[0], text)
+  if (/^86\d{11}$/.test(text)) {
+    const local = text.slice(2)
+    if (countryMatches(COUNTRIES[0], local)) return mobileResult(COUNTRIES[0], local)
+  }
+  return null
+}
+
+/** 仅中国大陆 11 位号码的规范化（旧调用方契约）；国际号码走 parseMobile。 */
 export function normalizeMobile(value) {
   let text = String(value ?? "").trim().replace(/[\s()-]/g, "")
   if (text.startsWith("+86")) text = text.slice(3)
   else if (text.startsWith("0086")) text = text.slice(4)
   if (/^86\d{11}$/.test(text)) text = text.slice(2)
   return /^1[3-9]\d{9}$/.test(text) ? text : null
+}
+
+/** 给定裸本地号码，返回 checkKey 能匹配的国家列表（用于 +1 之外的歧义消解）。 */
+export function candidateCountries(local) {
+  const digits = String(local ?? "").trim()
+  if (!/^\d{6,13}$/.test(digits)) return []
+  return COUNTRIES.filter((country) => countryMatches(country, digits))
 }
 
 export function validSmsCode(value) {

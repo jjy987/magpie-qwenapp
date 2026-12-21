@@ -4,7 +4,7 @@ import { QwenError, CODES } from "./errors.mjs"
 export const REQUIRED_COOKIES = Object.freeze(["tongyi_sso_ticket", "tongyi_sso_ticket_hash"])
 const NATIVE_STRING_FIELDS = ["serviceTicket", "kpsWg", "uId", "nickname", "uidWsg", "utdid", "securityMobile", "displayUserId", "avatarUrl"]
 const MOBILE_SHAPE = /^1[3-9]\d{9}$/
-const MASKED_SHAPE = /^\d{3}\*{4}\d{4}$/
+const MASKED_SHAPE = /^\d{2,4}\*{4}\d{4}$/
 
 /** 脱敏手机号只用于界面显示名：保留前3后4，绝不出现在 auth.key、日志或错误正文。 */
 export function maskMobile(value) {
@@ -12,7 +12,13 @@ export function maskMobile(value) {
   // 上游账号资料里的 security_mobile 本身可能已经是脱敏形态，直接沿用，不重复处理。
   if (MASKED_SHAPE.test(raw)) return raw
   const text = raw.replace(/[\s()-]/g, "").replace(/^(\+?86|0086)/, "")
-  return MOBILE_SHAPE.test(text) ? `${text.slice(0, 3)}****${text.slice(-4)}` : ""
+  if (MOBILE_SHAPE.test(text)) return `${text.slice(0, 3)}****${text.slice(-4)}`
+  // 国际号码只认显式 +区号 / 00区号（如 +1 4155550123），裸数字仍按大陆 11 位规则判定。
+  if (raw.startsWith("+") || raw.startsWith("00")) {
+    const digits = raw.replace(/[\s()-]/g, "").replace(/^\+/, "").replace(/^00/, "")
+    if (/^[1-9]\d{6,14}$/.test(digits)) return `${digits.slice(0, 3)}****${digits.slice(-4)}`
+  }
+  return ""
 }
 
 /**

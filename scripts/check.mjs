@@ -181,7 +181,8 @@ const smsMethod = createSmsLoginMethod({
     throw new Error("unexpected synthetic URL")
   },
 })
-assert.equal((await smsMethod.ask({})).key, "mobile")
+assert.equal((await smsMethod.ask({})).key, "country")
+assert.equal((await smsMethod.ask({ country: "CN" })).key, "mobile")
 const codePrompt = await smsMethod.ask({ mobile: "13800000000" })
 assert.equal(codePrompt.key, "sms_code")
 assert.equal(codePrompt.type, "password")
@@ -277,6 +278,7 @@ const httpErrorMethod = createSmsLoginMethod({
   },
 })
 await httpErrorMethod.ask({})
+await httpErrorMethod.ask({ country: "CN" })
 const httpErrorPrompt = await httpErrorMethod.ask({ mobile: "13800000000" })
 assert.ok(!httpErrorPrompt.message.includes("synthetic-fresh-http-error-token"))
 assert.ok(!httpErrorPrompt.message.includes("synthetic-fresh-http-context-token"))
@@ -307,10 +309,12 @@ const limitedMethod = createSmsLoginMethod({
   },
 })
 await limitedMethod.ask({})
+await limitedMethod.ask({ country: "CN" })
 const limitedPrompt = await limitedMethod.ask({ mobile: "13800000000" })
 assert.match(limitedPrompt.message, /120/)
 assert.equal(limitedSends, 1)
 await limitedMethod.ask({})
+await limitedMethod.ask({ country: "CN" })
 const crossFlowBlocked = await limitedMethod.ask({ mobile: "13800000000" })
 assert.match(crossFlowBlocked.message, /冷却|等待/)
 assert.equal(limitedSends, 1, "新 flow 不得重置 429 冷却")

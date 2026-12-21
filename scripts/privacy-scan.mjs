@@ -117,7 +117,8 @@ function otpRule() {
 function phoneRule() {
   return {
     name: "phone-number",
-    regex: /(?<!\d)(?:\+?86[- ]?)?(1[3-9]\d{9})(?!\d)/g,
+    // 覆盖大陆 11 位与带显式 +区号 / 00区号 的国际号码；裸海外本地号不误报。
+    regex: /(?<!\d)(?:\+?(?:1[3-9]\d{9})|(?:\+|00)\d{7,15})(?!\d)/g,
     value: (match) => match[0],
   }
 }

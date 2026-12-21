@@ -41,7 +41,7 @@ magpie plugin update
 
 登录方式：
 
-1. **手机号 + 短信验证码（Beta）**：`magpie plugin login qwenapp 1`。无需客户端、二维码或浏览器；依次输入手机号和 6 位验证码，输入 `0` 可重发。凭据完整后由 magpie 保存。**首次实网测试已完成 Web 短信登录，但原生字段签发返回不完整；第二次诊断由用户取消，因此此入口暂不保证所有账号能直接启用原生聊天。**
+1. **手机号 + 短信验证码（Beta）**：`magpie plugin login qwenapp 1`。无需客户端、二维码或浏览器；依次选择国家/地区、输入手机号和 6 位验证码，输入 `0` 可重发；也可跳过国家选择直接输入带 `+区号` 的完整号码（如 `+1`）。凭据完整后由 magpie 保存。**首次实网测试已完成 Web 短信登录，但原生字段签发返回不完整；第二次诊断由用户取消，因此此入口暂不保证所有账号能直接启用原生聊天。**
 2. **导入千问 Windows 客户端（稳定）**：`magpie plugin login qwenapp 2`。自动解密本地账号并生成独立设备标识；不联网、不打印凭据，无需手填设备 JSON。
 3. **粘贴 Cookie / 完整凭据（兼容）**：`magpie plugin login qwenapp 3`。纯 Cookie 需含 `tongyi_sso_ticket`、`tongyi_sso_ticket_hash`、`XSRF-TOKEN`；只有完整凭据才进入原生 cowork 模式。
 

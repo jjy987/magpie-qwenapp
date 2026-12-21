@@ -5,14 +5,15 @@ import { CODES, QwenError, readBounded, sanitizeText } from "./errors.mjs"
 import { withIdleTimeout } from "./stream.mjs"
 import {
   ACCOUNT_INFO_URL,
+  COUNTRIES,
   LOGIN_PAGE_URL,
   PASSPORT_ORIGIN,
   MemoryCookieJar,
   buildNativeCredential,
-  normalizeMobile,
   officialLoginSuccess,
   loginPayloadError,
   parseLoginPage,
+  parseMobile,
   responseData,
   rsaEncryptMobile,
   validSmsCode,
@@ -24,14 +25,42 @@ const RESEND_MS = 60_000
 const MAX_SEND = 3
 const MAX_VERIFY = 5
 
-function mobilePrompt(message = "手机号") {
+function parseForCountry(value, country) {
+  const text = String(value ?? "").trim().replace(/[\s()-]/g, "")
+  // 显式写了 +区号 / 00区号 时以号码本身为准，否则按已选国家解析。
+  if (text.startsWith("+") || text.startsWith("00")) return parseMobile(text, "")
+  return parseMobile(text, country?.countryCode || "")
+}
+
+function countryPrompt(message = "选择手机号所属国家/地区") {
+  return {
+    type: "select",
+    key: "country",
+    message,
+    placeholder: "选好国家/地区后输入手机号（可不带区号）；也可跳过直接输入带 +区号 的完整号码",
+    options: COUNTRIES.map((country) => ({
+      label: `${country.areaName} (+${country.phoneCode})`,
+      value: country.countryCode,
+      hint: country.countryCode === "US" || country.countryCode === "CA" ? "区号同为 +1，请按号码归属选择" : "",
+    })),
+  }
+}
+
+function mobilePrompt(message = "手机号", country = null) {
+  const prefix = country ? `+${country.phoneCode} ` : ""
   return {
     type: "text",
     key: "mobile",
-    message,
-    placeholder: "请输入千问账号手机号",
-    validate: (value) => normalizeMobile(value) ? undefined : "手机号格式不正确",
+    message: `${message}${country ? `（${country.areaName} +${country.phoneCode}）` : ""}`,
+    placeholder: country
+      ? `${prefix}请输入${country.areaName}手机号（可不带区号）`
+      : "请输入手机号：国际号码带 +区号（如 +1、+852）；裸 11 位按中国大陆解析",
+    validate: (value) => parseForCountry(value, country) ? undefined : "手机号格式不正确",
   }
+}
+
+function countryOf(code) {
+  return COUNTRIES.find((country) => country.countryCode === String(code ?? "").trim().toUpperCase()) || null
 }
 
 function smsCodePrompt(message = "短信验证码；输入 0 可重发") {
@@ -60,7 +89,7 @@ function secretStrings(value, depth = 0, out = []) {
 
 function safeMessage(error, secrets = []) {
   const cleaned = sanitizeText(error?.message || error || "登录请求失败", secrets.filter(Boolean))
-  return cleaned.replace(/(?<!\d)(?:\+?86[- ]?)?1[3-9]\d{9}(?!\d)/g, "[redacted]").slice(0, 600)
+  return cleaned.replace(/(?<!\d)(?:\+?\d{1,3}[- ]?)?\d{6,13}(?!\d)/g, "[redacted]").slice(0, 600)
 }
 
 export function createSmsLoginMethod({
@@ -113,6 +142,7 @@ export function createSmsLoginMethod({
   function clearSecrets(flow) {
     if (!flow) return
     flow.mobile = null
+    flow.mobileE164 = null
     flow.formCsrf = null
     flow.smsToken = null
     flow.contextToken = null
@@ -215,8 +245,8 @@ export function createSmsLoginMethod({
     const form = new URLSearchParams()
     const values = {
       _csrf: flow.formCsrf || "",
-      phoneCode: "86",
-      countryCode: "CN",
+      phoneCode: flow.country?.phoneCode || "86",
+      countryCode: flow.country?.countryCode || "CN",
       codeLength: "6",
       contextToken: flow.contextToken || "",
       bizEntrance: "tongyi",
@@ -290,7 +320,7 @@ export function createSmsLoginMethod({
       const cooldownHint = error?.status === 429 ? `；冷却 ${cooldownSeconds} 秒` : ""
       flow.stage = resend ? "code" : "mobile"
       flow.operationId = null
-      return resend ? smsCodePrompt(`${message}${cooldownHint}；可输入 0 重试重发`) : mobilePrompt(`${message}${cooldownHint}；请确认手机号后重试`)
+      return resend ? smsCodePrompt(`${message}${cooldownHint}；可输入 0 重试重发`) : mobilePrompt(`${message}${cooldownHint}；请确认手机号后重试`, flow.country)
     }
   }
 
@@ -342,7 +372,7 @@ export function createSmsLoginMethod({
       }
       flow.credential = result.credential
       // 显示名必须在 clearSecrets 之前算：本次登录手机号的脱敏形式优先，不再写死“千问用户”。
-      flow.note = accountLabelOf({ native: result.credential.native, mobile: flow.mobile })
+      flow.note = accountLabelOf({ native: result.credential.native, mobile: flow.mobileE164 || flow.mobile })
       flow.stage = "verified"
       flow.operationId = null
       clearSecrets(flow)
@@ -367,7 +397,7 @@ export function createSmsLoginMethod({
       if (pending) close(pending, "登录流程已由新代次替换")
       pending = {
         id: uuid(),
-        stage: "mobile",
+        stage: "country",
         jar: new MemoryCookieJar(),
         createdAt: Number(now()),
         expiresAt: Number(now()) + FLOW_MS,
@@ -379,23 +409,48 @@ export function createSmsLoginMethod({
         operationId: null,
         credential: null,
         failure: "",
+        country: null,
       }
-      return mobilePrompt()
+      return countryPrompt()
     }
     const flow = pending
     if (!flow || expired(flow) || flow.stage === "closed") return null
     if (flow.stage === "verified") return null
     if (["sending", "resending", "verifying"].includes(flow.stage)) {
-      return flow.stage === "verifying" ? smsCodePrompt("正在验证（最多 15 秒）") : flow.stage === "resending" ? smsCodePrompt("正在重发（最多 15 秒）") : mobilePrompt("正在发送（最多 15 秒）")
+      return flow.stage === "verifying" ? smsCodePrompt("正在验证（最多 15 秒）") : flow.stage === "resending" ? smsCodePrompt("正在重发（最多 15 秒）") : mobilePrompt("正在发送（最多 15 秒）", flow.country)
     }
-    if (flow.stage === "mobile") {
-      if (!Object.hasOwn(inputs, "mobile")) return mobilePrompt()
-      const mobile = normalizeMobile(inputs.mobile)
-      if (!mobile) return mobilePrompt("手机号格式不正确")
+    if (flow.stage === "country" || flow.stage === "mobile") {
+      if (flow.stage === "country") {
+        if (Object.hasOwn(inputs, "country")) {
+          const country = countryOf(inputs.country)
+          if (!country) return countryPrompt("请从列表中选择国家/地区")
+          flow.country = country
+          flow.stage = "mobile"
+          if (!Object.hasOwn(inputs, "mobile")) return mobilePrompt("手机号", country)
+        } else if (Object.hasOwn(inputs, "mobile")) {
+          // 兼容直接提交 mobile 的旧调用方：裸 11 位按中国大陆解析。
+          flow.country ??= COUNTRIES[0]
+          flow.stage = "mobile"
+        } else {
+          return countryPrompt()
+        }
+      }
+      if (!Object.hasOwn(inputs, "mobile")) return mobilePrompt("手机号", flow.country)
+      // 输入 +区号 完整号码时以号码为准并同步国家；否则按已选国家解析。
+      const parsed = parseForCountry(inputs.mobile, flow.country)
+      if (!parsed) {
+        // 裸海外号码未选国家：停留在国家选择，提示先选国家或带 +区号。
+        if (flow.stage === "country") return countryPrompt("请先选择国家/地区，或直接输入带 +区号 的完整号码")
+        return mobilePrompt("手机号格式不正确", flow.country)
+      }
+      const country = countryOf(parsed.countryCode)
+      if (country) flow.country = country
+      const mobile = parsed.mobile
       const cooldownUntil = flow.lastSentAt ? Math.max(flow.cooldownUntil || 0, sharedRateLimit.sendUntil, flow.lastSentAt + RESEND_MS) : Math.max(flow.cooldownUntil || 0, sharedRateLimit.sendUntil)
       const remaining = Math.ceil((cooldownUntil - Number(now())) / 1000)
-      if (remaining > 0) return mobilePrompt(`发送冷却中，请等待 ${remaining} 秒`)
+      if (remaining > 0) return mobilePrompt(`发送冷却中，请等待 ${remaining} 秒`, flow.country)
       flow.mobile = mobile
+      flow.mobileE164 = parsed.e164
       return send(flow, false)
     }
     if (flow.stage === "code") {
@@ -442,7 +497,7 @@ export function createSmsLoginMethod({
     type: "api",
     label: "手机号 + 短信验证码",
     placeholder: "无需客户端；手机号接收 6 位验证码",
-    prompts: [mobilePrompt(), smsCodePrompt()],
+    prompts: [countryPrompt(), mobilePrompt(), smsCodePrompt()],
     ask,
     authorize,
   }

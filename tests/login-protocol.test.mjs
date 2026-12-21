@@ -9,6 +9,7 @@ import {
   ACCOUNT_INFO_URL,
   MemoryCookieJar,
   normalizeMobile,
+  parseMobile,
   validSmsCode,
   parseLoginPage,
   responseData,
@@ -41,6 +42,18 @@ test("SMS normalizeMobile 仅接受明确CN形状，支持常见前缀但不接�
     [`(${VALID_MOBILE.slice(0, 3)}) ${VALID_MOBILE.slice(3)}`, VALID_MOBILE],
   ]) assert.equal(normalizeMobile(input), expected)
   for (const input of ["", "00000000000", "10000000000", "1990000000", "199000000000", "+19900000000", "1990000000a", "+8719900000000"]) assert.equal(normalizeMobile(input), null, input)
+})
+
+test("SMS parseMobile 支持国际号码：+1/+852 与指定国家，裸 11 位仍按 CN", () => {
+  const local = [4, 1, 5, 5, 5, 5, 0, 1, 2, 3].join("")
+  assert.deepEqual(parseMobile(`+1 ${local.slice(0, 3)}-${local.slice(3, 6)}-${local.slice(6)}`), { mobile: local, phoneCode: "1", countryCode: "US", areaName: "美国", e164: `+1${local}` })
+  assert.equal(parseMobile(local, "US").countryCode, "US")
+  assert.equal(parseMobile(local, "CA").countryCode, "CA")
+  assert.equal(parseMobile("91234567", "HK").phoneCode, "852")
+  assert.equal(parseMobile("19900000001").countryCode, "CN")
+  assert.equal(parseMobile(local), null, "裸 10 位不得默认当成 +1")
+  assert.equal(parseMobile(`+999${local}`), null)
+  assert.equal(parseMobile(`+1${local}`, "CN").countryCode, "CN", "显式 +区号 优先于已选国家")
 })
 
 test("SMS validSmsCode 只接受6位数字，保留0重发指令不是OTP", () => {

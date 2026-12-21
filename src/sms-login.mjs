@@ -33,16 +33,17 @@ function parseForCountry(value, country) {
 }
 
 function countryPrompt(message = "选择手机号所属国家/地区") {
+  // magpie 的 select 在界面里渲染成一排按钮（不是下拉框），30 个国家挤在一起像选项墙。
+  // 改成纯文本输入：填国家代码（US / CA / HK…）或区号（+1 / +852），留空默认中国大陆。
   return {
-    type: "select",
+    type: "text",
     key: "country",
-    message,
-    placeholder: "选好国家/地区后输入手机号（可不带区号）；也可跳过直接输入带 +区号 的完整号码",
-    options: COUNTRIES.map((country) => ({
-      label: `${country.areaName} (+${country.phoneCode})`,
-      value: country.countryCode,
-      hint: country.countryCode === "US" || country.countryCode === "CA" ? "区号同为 +1，请按号码归属选择" : "",
-    })),
+    message: `${message}：填国家代码（US、CA、HK…）、区号（+1、+852）或留空默认中国大陆`,
+    placeholder: "国家代码/区号，例如 US、+1、+852；留空 = 中国大陆（CN）",
+    validate: (value) => {
+      const text = String(value ?? "").trim()
+      return !text || resolveCountry(text) ? undefined : "未知的国家/地区，请填国家代码（如 US、CA、HK）或 +区号（如 +1、+852）"
+    },
   }
 }
 
@@ -61,6 +62,23 @@ function mobilePrompt(message = "手机号", country = null) {
 
 function countryOf(code) {
   return COUNTRIES.find((country) => country.countryCode === String(code ?? "").trim().toUpperCase()) || null
+}
+
+// resolveCountry 接受国家代码（US/CA/HK）、中文名（美国/香港）或 +区号（+1、+852）。
+// +1 归属美国/加拿大两地，未指定时按美国（与 parseMobile 对 +1 的既有解析一致）。
+function resolveCountry(value) {
+  const raw = String(value ?? "").trim()
+  if (!raw) return COUNTRIES[0]
+  const byCode = countryOf(raw)
+  if (byCode) return byCode
+  const byName = COUNTRIES.find((country) => country.areaName === raw)
+  if (byName) return byName
+  const digits = raw.replace(/^(\+|00)/, "").replace(/[\s()-]/g, "")
+  if (/^\d+$/.test(digits)) {
+    const byPhone = COUNTRIES.find((country) => country.phoneCode === digits)
+    if (byPhone) return byPhone
+  }
+  return null
 }
 
 function smsCodePrompt(message = "短信验证码；输入 0 可重发") {
@@ -422,8 +440,8 @@ export function createSmsLoginMethod({
     if (flow.stage === "country" || flow.stage === "mobile") {
       if (flow.stage === "country") {
         if (Object.hasOwn(inputs, "country")) {
-          const country = countryOf(inputs.country)
-          if (!country) return countryPrompt("请从列表中选择国家/地区")
+          const country = resolveCountry(inputs.country)
+          if (!country) return countryPrompt("未知的国家/地区，请填国家代码（如 US、CA、HK）或 +区号（如 +1、+852）")
           flow.country = country
           flow.stage = "mobile"
           if (!Object.hasOwn(inputs, "mobile")) return mobilePrompt("手机号", country)
@@ -440,7 +458,7 @@ export function createSmsLoginMethod({
       const parsed = parseForCountry(inputs.mobile, flow.country)
       if (!parsed) {
         // 裸海外号码未选国家：停留在国家选择，提示先选国家或带 +区号。
-        if (flow.stage === "country") return countryPrompt("请先选择国家/地区，或直接输入带 +区号 的完整号码")
+        if (flow.stage === "country") return countryPrompt("请先输入国家/地区代码（如 US、CA、HK），或直接输入带 +区号 的完整号码")
         return mobilePrompt("手机号格式不正确", flow.country)
       }
       const country = countryOf(parsed.countryCode)

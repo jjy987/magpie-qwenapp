@@ -155,7 +155,13 @@ test("SMS方法契约：type api + 动态ask，手机号/OTP本地校验不发�
 
 test("SMS 支持选择国家/地区，+1 号码按 phoneCode=1/countryCode=US 发送本地号码", async (t) => {
   const h = setup(t)
-  assert.equal((await h.method.ask({})).key, "country")
+  const countryPrompt = await h.method.ask({})
+  assert.equal(countryPrompt.key, "country")
+  assert.equal(countryPrompt.type, "text", "国家/地区用文本输入（国家代码或区号），不再是一排按钮")
+  assert.equal(countryPrompt.validate(""), undefined, "留空默认中国大陆")
+  assert.equal(countryPrompt.validate("US"), undefined)
+  assert.equal(countryPrompt.validate("+1"), undefined)
+  assert.ok(countryPrompt.validate("ZZ"))
   const mobilePrompt = await h.method.ask({ country: "US" })
   assert.equal(mobilePrompt.key, "mobile")
   assert.match(mobilePrompt.message, /\+1/)
@@ -168,6 +174,23 @@ test("SMS 支持选择国家/地区，+1 号码按 phoneCode=1/countryCode=US �
   assert.equal(sendCall.form.get("loginId2"), "")
   assert.equal(await h.method.ask({ sms_code: OTP }), null)
   assert.equal((await h.method.authorize({})).type, "success")
+})
+
+test("SMS 国家/地区留空默认中国大陆，也接受区号与中文名", async (t) => {
+  for (const answer of ["+1", "美国", "us"]) {
+    const h = setup(t)
+    await h.method.ask({})
+    const prompt = await h.method.ask({ country: answer })
+    assert.equal(prompt.key, "mobile", answer)
+    assert.match(prompt.message, /\+1/, answer)
+    await h.method.ask({ mobile: "4155550123" })
+    const sendCall = h.calls.find((call) => call.url.pathname === SEND_SMS_PATH)
+    assert.equal(sendCall.form.get("phoneCode"), "1", answer)
+  }
+  const h = setup(t)
+  await h.method.ask({})
+  const cn = await h.method.ask({ country: "" })
+  assert.match(cn.message, /\+86/)
 })
 
 test("L-02 send含codeLength=6而login不包含codeLength", async (t) => {

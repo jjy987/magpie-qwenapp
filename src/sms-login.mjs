@@ -32,17 +32,17 @@ function parseForCountry(value, country) {
   return parseMobile(text, country?.countryCode || "")
 }
 
-function countryPrompt(message = "选择手机号所属国家/地区") {
+function countryPrompt(message = "手机号 / 国家地区") {
   // magpie 的 select 在界面里渲染成一排按钮（不是下拉框），30 个国家挤在一起像选项墙。
-  // 改成纯文本输入：填国家代码（US / CA / HK…）或区号（+1 / +852），留空默认中国大陆。
+  // 改成纯文本输入：直接填带 +区号 的手机号会识别国家并发送验证码；也可填国家代码/区号，留空默认中国大陆。
   return {
     type: "text",
     key: "country",
-    message: `${message}：填国家代码（US、CA、HK…）、区号（+1、+852）或留空默认中国大陆`,
-    placeholder: "国家代码/区号，例如 US、+1、+852；留空 = 中国大陆（CN）",
+    message: `${message}：直接输入带 +区号 的完整手机号即可识别国家并发送验证码；也可填国家代码（US、CA、HK…）或区号（+1、+852）；留空默认中国大陆`,
+    placeholder: "完整手机号（带 +区号），或国家代码 US / +852；留空 = 中国大陆（CN）",
     validate: (value) => {
       const text = String(value ?? "").trim()
-      return !text || resolveCountry(text) ? undefined : "未知的国家/地区，请填国家代码（如 US、CA、HK）或 +区号（如 +1、+852）"
+      return !text || resolveCountry(text) || parseMobile(text, "") ? undefined : "请填手机号（带 +区号）、国家代码（如 US）或区号（如 +1、+852）"
     },
   }
 }
@@ -438,13 +438,22 @@ export function createSmsLoginMethod({
       return flow.stage === "verifying" ? smsCodePrompt("正在验证（最多 15 秒）") : flow.stage === "resending" ? smsCodePrompt("正在重发（最多 15 秒）") : mobilePrompt("正在发送（最多 15 秒）", flow.country)
     }
     if (flow.stage === "country" || flow.stage === "mobile") {
+      // 第一问直接填了带 +区号 的完整号码（或裸 11 位大陆号）时，跳过国家选择直接识别并发送。
+      let parsed = null
       if (flow.stage === "country") {
         if (Object.hasOwn(inputs, "country")) {
-          const country = resolveCountry(inputs.country)
-          if (!country) return countryPrompt("未知的国家/地区，请填国家代码（如 US、CA、HK）或 +区号（如 +1、+852）")
-          flow.country = country
-          flow.stage = "mobile"
-          if (!Object.hasOwn(inputs, "mobile")) return mobilePrompt("手机号", country)
+          const raw = String(inputs.country ?? "").trim()
+          parsed = raw ? parseMobile(raw, "") : null
+          if (parsed) {
+            flow.country = countryOf(parsed.countryCode) || flow.country
+            flow.stage = "mobile"
+          } else {
+            const country = resolveCountry(raw)
+            if (!country) return countryPrompt("未知的国家/地区，请填手机号（带 +区号）、国家代码（如 US）或 +区号（如 +1）")
+            flow.country = country
+            flow.stage = "mobile"
+            if (!Object.hasOwn(inputs, "mobile")) return mobilePrompt("手机号", country)
+          }
         } else if (Object.hasOwn(inputs, "mobile")) {
           // 兼容直接提交 mobile 的旧调用方：裸 11 位按中国大陆解析。
           flow.country ??= COUNTRIES[0]
@@ -453,9 +462,11 @@ export function createSmsLoginMethod({
           return countryPrompt()
         }
       }
-      if (!Object.hasOwn(inputs, "mobile")) return mobilePrompt("手机号", flow.country)
-      // 输入 +区号 完整号码时以号码为准并同步国家；否则按已选国家解析。
-      const parsed = parseForCountry(inputs.mobile, flow.country)
+      if (!parsed) {
+        if (!Object.hasOwn(inputs, "mobile")) return mobilePrompt("手机号", flow.country)
+        // 输入 +区号 完整号码时以号码为准并同步国家；否则按已选国家解析。
+        parsed = parseForCountry(inputs.mobile, flow.country)
+      }
       if (!parsed) {
         // 裸海外号码未选国家：停留在国家选择，提示先选国家或带 +区号。
         if (flow.stage === "country") return countryPrompt("请先输入国家/地区代码（如 US、CA、HK），或直接输入带 +区号 的完整号码")

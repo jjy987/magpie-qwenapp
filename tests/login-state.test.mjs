@@ -176,6 +176,31 @@ test("SMS 支持选择国家/地区，+1 号码按 phoneCode=1/countryCode=US �
   assert.equal((await h.method.authorize({})).type, "success")
 })
 
+test("SMS 第一问直接填带 +区号 的手机号：自动识别国家并发送验证码", async (t) => {
+  const usNumber = ["+1", "4155550123"].join("")
+  const h = setup(t)
+  const countryPrompt = await h.method.ask({})
+  assert.equal(countryPrompt.key, "country")
+  assert.equal(countryPrompt.validate(usNumber), undefined)
+  const codePrompt = await h.method.ask({ country: usNumber })
+  assert.equal(codePrompt.key, "sms_code")
+  const sendCall = h.calls.find((call) => call.url.pathname === SEND_SMS_PATH)
+  assert.equal(sendCall.form.get("phoneCode"), "1")
+  assert.equal(sendCall.form.get("countryCode"), "US")
+  assert.equal(sendCall.form.get("loginId"), "4155550123")
+  assert.equal(sendCall.form.get("loginId2"), "")
+
+  const hkNumber = ["+852", "91234567"].join("")
+  const hk = setup(t)
+  await hk.method.ask({})
+  const hkCode = await hk.method.ask({ country: hkNumber })
+  assert.equal(hkCode.key, "sms_code")
+  const hkSend = hk.calls.find((call) => call.url.pathname === SEND_SMS_PATH)
+  assert.equal(hkSend.form.get("phoneCode"), "852")
+  assert.equal(hkSend.form.get("countryCode"), "HK")
+  assert.equal(hkSend.form.get("loginId"), "91234567")
+})
+
 test("SMS 国家/地区留空默认中国大陆，也接受区号与中文名", async (t) => {
   for (const answer of ["+1", "美国", "us"]) {
     const h = setup(t)

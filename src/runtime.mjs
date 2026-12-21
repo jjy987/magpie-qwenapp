@@ -841,7 +841,7 @@ export function createQwenRuntime({
 
   function nativeToolModels(models) {
     for (const model of Object.values(models || {})) {
-      if (model?.capabilities) model.capabilities.toolcall = model.id === "qwen4-max"
+      if (model?.capabilities) model.capabilities.toolcall = true
     }
     return models
   }

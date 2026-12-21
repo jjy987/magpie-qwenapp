@@ -89,26 +89,34 @@ test("O-01b native ch 进入实际URL并参与WSG签名，默认仍省略", asyn
   }
 })
 
-test("O-02a 静态回退仅 qwen4-max 声明 toolcall=true", async (t) => {
+test("O-02a native 凭据下静态回退全部声明 toolcall=true", async (t) => {
   const runtime = runtimeFor(t, async () => { throw new TypeError("synthetic offline catalog failure") })
   const models = await runtime.models(nativeAuth())
   assert.deepEqual(Object.fromEntries(Object.entries(models).map(([id, model]) => [id, model.capabilities.toolcall])), {
-    Qwen: false,
+    Qwen: true,
     "qwen4-max": true,
-    "qwen3.8-flash": false,
-    "qwen3.8-max": false,
-    "qwen3.7-max": false,
+    "qwen3.8-flash": true,
+    "qwen3.8-max": true,
+    "qwen3.7-max": true,
   })
 })
 
-test("O-02b 未知 live 模型不自动获得工具能力", async (t) => {
+test("O-02b native 凭据下未知 live 模型也声明 toolcall=true", async (t) => {
   const runtime = runtimeFor(t, async () => new Response(JSON.stringify({ data: { models: [
     { model: "qwen4-max", name: "Qwen4 Max", show: true, defaultModel: true },
     { model: "qwen-unknown-synthetic", name: "Synthetic Unknown", show: true },
   ] } }), { headers: { "content-type": "application/json" } }))
   const models = await runtime.models(nativeAuth())
   assert.equal(models["qwen4-max"].capabilities.toolcall, true)
-  assert.equal(models["qwen-unknown-synthetic"].capabilities.toolcall, false)
+  assert.equal(models["qwen-unknown-synthetic"].capabilities.toolcall, true)
+})
+
+test("O-02c 纯 Cookie 凭据下 live 模型不声明 toolcall", async (t) => {
+  const runtime = runtimeFor(t, async () => new Response(JSON.stringify({ data: { models: [
+    { model: "qwen4-max", name: "Qwen4 Max", show: true, defaultModel: true },
+  ] } }), { headers: { "content-type": "application/json" } }))
+  const models = await runtime.models(syntheticAuth())
+  assert.equal(models["qwen4-max"].capabilities.toolcall, false)
 })
 
 test("O-03 未知 usage 不上报数值 used:0，只接受 error/empty 或 textOnly", async (t) => {

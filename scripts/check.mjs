@@ -503,7 +503,7 @@ const nativeRequests = []
 const offlineModels = await createQwenRuntime({ fetchImpl: async () => { throw new TypeError("synthetic offline") } }).models(nativeAuth)
 assert.equal(offlineModels["qwen4-max"].capabilities.toolcall, true)
 for (const id of ["Qwen", "qwen3.8-flash", "qwen3.8-max", "qwen3.7-max"]) {
-  assert.equal(offlineModels[id].capabilities.toolcall, false)
+  assert.equal(offlineModels[id].capabilities.toolcall, true)
 }
 const nativeRuntime = createQwenRuntime({ fetchImpl: async (url, init) => {
   nativeRequests.push({ url: String(url), init })
